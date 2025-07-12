@@ -6,6 +6,7 @@
 (define-constant ERR_STREAM_COMPLETED (err u105))
 (define-constant ERR_INVALID_AMOUNT (err u106))
 (define-constant ERR_STREAM_CANCELLED (err u107))
+(define-constant ERR_STREAM_PAUSED (err u108))
 
 (define-data-var stream-counter uint u0)
 
@@ -19,7 +20,9 @@
     start-block: uint,
     end-block: uint,
     withdrawn: uint,
-    cancelled: bool
+    cancelled: bool,
+    paused: bool,
+    paused-blocks: uint
   }
 )
 
@@ -48,7 +51,9 @@
         start-block: current-block,
         end-block: end-block,
         withdrawn: u0,
-        cancelled: false
+        cancelled: false,
+        paused: false,
+        paused-blocks: u0
       }
     )
     
@@ -72,6 +77,7 @@
     )
     (asserts! (is-eq tx-sender (get recipient stream-data)) ERR_NOT_AUTHORIZED)
     (asserts! (not (get cancelled stream-data)) ERR_STREAM_CANCELLED)
+    (asserts! (not (get paused stream-data)) ERR_STREAM_PAUSED)
     (asserts! (> available-amount u0) ERR_INSUFFICIENT_BALANCE)
     
     (try! (as-contract (stx-transfer? available-amount tx-sender (get recipient stream-data))))
@@ -131,7 +137,7 @@
         (withdrawn (get withdrawn stream-data))
         (total-amount (get total-amount stream-data))
       )
-      (if (get cancelled stream-data)
+      (if (or (get cancelled stream-data) (get paused stream-data))
         u0
         (if (<= current-block start-block)
           u0
@@ -140,7 +146,8 @@
             (let
               (
                 (blocks-elapsed (- current-block start-block))
-                (total-available (* blocks-elapsed amount-per-block))
+                (adjusted-blocks (- blocks-elapsed (get paused-blocks stream-data)))
+                (total-available (* adjusted-blocks amount-per-block))
               )
               (if (> total-available withdrawn)
                 (- total-available withdrawn)
@@ -200,4 +207,50 @@
 
 (define-read-only (get-contract-balance)
   (stx-get-balance (as-contract tx-sender))
+)
+
+(define-public (pause-stream (stream-id uint))
+  (let
+    (
+      (stream-data (unwrap! (map-get? streams stream-id) ERR_STREAM_NOT_FOUND))
+    )
+    (asserts! (is-eq tx-sender (get sender stream-data)) ERR_NOT_AUTHORIZED)
+    (asserts! (not (get cancelled stream-data)) ERR_STREAM_CANCELLED)
+    (asserts! (not (get paused stream-data)) ERR_STREAM_PAUSED)
+    
+    (map-set streams stream-id
+      (merge stream-data { paused: true })
+    )
+    
+    (ok true)
+  )
+)
+
+(define-public (resume-stream (stream-id uint))
+  (let
+    (
+      (stream-data (unwrap! (map-get? streams stream-id) ERR_STREAM_NOT_FOUND))
+      (current-block stacks-block-height)
+      (pause-duration (- current-block (get start-block stream-data)))
+    )
+    (asserts! (is-eq tx-sender (get sender stream-data)) ERR_NOT_AUTHORIZED)
+    (asserts! (not (get cancelled stream-data)) ERR_STREAM_CANCELLED)
+    (asserts! (get paused stream-data) ERR_STREAM_NOT_FOUND)
+    
+    (map-set streams stream-id
+      (merge stream-data { 
+        paused: false,
+        paused-blocks: (+ (get paused-blocks stream-data) pause-duration)
+      })
+    )
+    
+    (ok true)
+  )
+)
+
+(define-read-only (is-stream-paused (stream-id uint))
+  (match (map-get? streams stream-id)
+    stream-data (get paused stream-data)
+    false
+  )
 )
