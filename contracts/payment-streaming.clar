@@ -7,6 +7,7 @@
 (define-constant ERR_INVALID_AMOUNT (err u106))
 (define-constant ERR_STREAM_CANCELLED (err u107))
 (define-constant ERR_STREAM_PAUSED (err u108))
+(define-constant ERR_STREAM_NOT_STARTED (err u109))
 
 (define-data-var stream-counter uint u0)
 
@@ -251,6 +252,54 @@
 (define-read-only (is-stream-paused (stream-id uint))
   (match (map-get? streams stream-id)
     stream-data (get paused stream-data)
+    false
+  )
+)
+
+(define-public (create-scheduled-stream (recipient principal) (total-amount uint) (duration-blocks uint) (delay-blocks uint))
+  (let
+    (
+      (stream-id (+ (var-get stream-counter) u1))
+      (current-block stacks-block-height)
+      (stream-start-block (+ current-block delay-blocks))
+      (end-block (+ stream-start-block duration-blocks))
+      (amount-per-block (/ total-amount duration-blocks))
+    )
+    (asserts! (> total-amount u0) ERR_INVALID_AMOUNT)
+    (asserts! (> duration-blocks u0) ERR_INVALID_DURATION)
+    (asserts! (>= (stx-get-balance tx-sender) total-amount) ERR_INSUFFICIENT_BALANCE)
+    
+    (try! (stx-transfer? total-amount tx-sender (as-contract tx-sender)))
+    
+    (map-set streams stream-id
+      {
+        sender: tx-sender,
+        recipient: recipient,
+        total-amount: total-amount,
+        amount-per-block: amount-per-block,
+        start-block: stream-start-block,
+        end-block: end-block,
+        withdrawn: u0,
+        cancelled: false,
+        paused: false,
+        paused-blocks: u0
+      }
+    )
+    
+    (map-set user-streams tx-sender 
+      (unwrap! (as-max-len? (append (default-to (list) (map-get? user-streams tx-sender)) stream-id) u50) ERR_INVALID_AMOUNT))
+    
+    (map-set user-streams recipient
+      (unwrap! (as-max-len? (append (default-to (list) (map-get? user-streams recipient)) stream-id) u50) ERR_INVALID_AMOUNT))
+    
+    (var-set stream-counter stream-id)
+    (ok stream-id)
+  )
+)
+
+(define-read-only (is-stream-active (stream-id uint))
+  (match (map-get? streams stream-id)
+    stream-data (>= stacks-block-height (get start-block stream-data))
     false
   )
 )
