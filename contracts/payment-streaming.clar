@@ -8,6 +8,7 @@
 (define-constant ERR_STREAM_CANCELLED (err u107))
 (define-constant ERR_STREAM_PAUSED (err u108))
 (define-constant ERR_STREAM_NOT_STARTED (err u109))
+(define-constant ERR_RECIPIENT_EXISTS (err u110))
 
 (define-data-var stream-counter uint u0)
 
@@ -301,5 +302,34 @@
   (match (map-get? streams stream-id)
     stream-data (>= stacks-block-height (get start-block stream-data))
     false
+  )
+)
+
+(define-public (transfer-stream (stream-id uint) (new-recipient principal))
+  (let
+    (
+      (stream-data (unwrap! (map-get? streams stream-id) ERR_STREAM_NOT_FOUND))
+      (old-recipient (get recipient stream-data))
+      (new-recipient-streams (default-to (list) (map-get? user-streams new-recipient)))
+    )
+    (asserts! (is-eq tx-sender old-recipient) ERR_NOT_AUTHORIZED)
+    (asserts! (not (get cancelled stream-data)) ERR_STREAM_CANCELLED)
+    (asserts! (not (is-eq old-recipient new-recipient)) ERR_RECIPIENT_EXISTS)
+    
+    (map-set streams stream-id
+      (merge stream-data { recipient: new-recipient })
+    )
+    
+    (map-set user-streams new-recipient
+      (unwrap! (as-max-len? (append new-recipient-streams stream-id) u50) ERR_INVALID_AMOUNT))
+    
+    (ok true)
+  )
+)
+
+(define-read-only (get-stream-recipient (stream-id uint))
+  (match (map-get? streams stream-id)
+    stream-data (get recipient stream-data)
+    tx-sender
   )
 )
