@@ -333,3 +333,49 @@
     tx-sender
   )
 )
+
+(define-public (extend-stream (stream-id uint) (additional-amount uint))
+  (let
+    (
+      (stream-data (unwrap! (map-get? streams stream-id) ERR_STREAM_NOT_FOUND))
+      (current-block stacks-block-height)
+      (blocks-remaining (if (> (get end-block stream-data) current-block)
+                           (- (get end-block stream-data) current-block)
+                           u0))
+      (new-total-amount (+ (get total-amount stream-data) additional-amount))
+      (new-end-block (+ (get end-block stream-data) (/ additional-amount (get amount-per-block stream-data))))
+    )
+    (asserts! (is-eq tx-sender (get sender stream-data)) ERR_NOT_AUTHORIZED)
+    (asserts! (not (get cancelled stream-data)) ERR_STREAM_CANCELLED)
+    (asserts! (> additional-amount u0) ERR_INVALID_AMOUNT)
+    (asserts! (>= (stx-get-balance tx-sender) additional-amount) ERR_INSUFFICIENT_BALANCE)
+    
+    (try! (stx-transfer? additional-amount tx-sender (as-contract tx-sender)))
+    
+    (map-set streams stream-id
+      (merge stream-data { 
+        total-amount: new-total-amount,
+        end-block: new-end-block
+      })
+    )
+    
+    (ok new-end-block)
+  )
+)
+
+(define-read-only (get-stream-remaining-blocks (stream-id uint))
+  (match (map-get? streams stream-id)
+    stream-data
+    (let
+      (
+        (current-block stacks-block-height)
+        (end-block (get end-block stream-data))
+      )
+      (if (> end-block current-block)
+        (- end-block current-block)
+        u0
+      )
+    )
+    u0
+  )
+)
