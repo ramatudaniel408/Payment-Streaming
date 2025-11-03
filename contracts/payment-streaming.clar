@@ -30,6 +30,11 @@
 
 (define-map user-streams principal (list 50 uint))
 
+(define-map withdraw-operators
+  { owner: principal, operator: principal }
+  bool
+)
+
 (define-public (create-stream (recipient principal) (total-amount uint) (duration-blocks uint))
   (let
     (
@@ -168,6 +173,10 @@
   (default-to (list) (map-get? user-streams user))
 )
 
+(define-read-only (is-operator-approved (owner principal) (operator principal))
+  (default-to false (map-get? withdraw-operators { owner: owner, operator: operator }))
+)
+
 (define-read-only (get-stream-progress (stream-id uint))
   (match (map-get? streams stream-id)
     stream-data
@@ -247,6 +256,39 @@
     )
     
     (ok true)
+  )
+)
+
+(define-public (set-withdraw-operator (operator principal) (approved bool))
+  (if approved
+    (begin
+      (map-set withdraw-operators { owner: tx-sender, operator: operator } true)
+      (ok true)
+    )
+    (begin
+      (map-delete withdraw-operators { owner: tx-sender, operator: operator })
+      (ok true)
+    )
+  )
+)
+
+(define-public (operator-withdraw (stream-id uint))
+  (let
+    (
+      (stream-data (unwrap! (map-get? streams stream-id) ERR_STREAM_NOT_FOUND))
+      (recipient (get recipient stream-data))
+      (available-amount (get-available-amount stream-id))
+      (approved (default-to false (map-get? withdraw-operators { owner: recipient, operator: tx-sender })))
+    )
+    (asserts! approved ERR_NOT_AUTHORIZED)
+    (asserts! (not (get cancelled stream-data)) ERR_STREAM_CANCELLED)
+    (asserts! (not (get paused stream-data)) ERR_STREAM_PAUSED)
+    (asserts! (> available-amount u0) ERR_INSUFFICIENT_BALANCE)
+    (try! (as-contract (stx-transfer? available-amount tx-sender recipient)))
+    (map-set streams stream-id
+      (merge stream-data { withdrawn: (+ (get withdrawn stream-data) available-amount) })
+    )
+    (ok available-amount)
   )
 )
 
